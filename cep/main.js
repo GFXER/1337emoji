@@ -1,4 +1,4 @@
-/* 1337emoji 2.1 — CEP panel for Premiere Pro + After Effects.
+/* 1337emoji 2.2 — CEP panel for Premiere Pro + After Effects.
    Pick emoji -> live preview -> render once to ProRes 4444 alpha -> insert at playhead.
    No CSInterface dependency: talks to window.__adobe_cep__ directly. */
 (function () {
@@ -15,9 +15,13 @@
   var req = (typeof require === 'function') ? require : (window.cep_node && window.cep_node.require);
   var fs = req('fs'), path = req('path'), cp = req('child_process'), os = req('os');
   var Buf = (typeof Buffer !== 'undefined') ? Buffer : req('buffer').Buffer;
+  var IS_WIN = (typeof process !== 'undefined' ? process.platform : os.platform()) === 'win32';
+  // file:///C:/Users/... -> C:\Users\... on Windows, /Users/... on macOS
   var EXT = decodeURIComponent(new URL('.', document.currentScript ? document.currentScript.src : location.href).pathname).replace(/\/$/, '');
+  if (IS_WIN) EXT = EXT.replace(/^\/([A-Za-z]:)/, '$1').replace(/\//g, '\\');
   var POOL = path.join(EXT, 'pool');
-  evalES('$.evalFile(' + JSON.stringify(EXT + '/host.jsx') + ')');   // make sure host functions exist
+  function slash(p) { return String(p).replace(/\\/g, '/'); }   // ExtendScript + file URLs want forward slashes
+  evalES('$.evalFile(' + JSON.stringify(slash(path.join(EXT, 'host.jsx'))) + ')');   // make sure host functions exist
 
   var D = window.EMOJI_DATA;
   // order matches the motion model: 0 L→R 1 R→L 2 B→T 3 T→B 4 TL 5 TR 6 BL 7 BR 8 burst 9 implode 10 rain
@@ -33,7 +37,7 @@
 
   function pad(id) { var n = String(id); while (n.length < 5) n = '0' + n; return n; }
   function fileOf(id) { return path.join(POOL, 'e_' + pad(id) + '.png'); }
-  function urlOf(id) { return 'file://' + encodeURI(fileOf(id)); }
+  function urlOf(id) { var p = slash(fileOf(id)); return 'file://' + (p.charAt(0) === '/' ? '' : '/') + encodeURI(p).replace(/#/g, '%23'); }
   function countOf(id) { var n = 0; for (var i = 0; i < S.sel.length; i++) if (S.sel[i] === id) n++; return n; }
 
   // ---------------------------------------------------------------- emoji picker
@@ -251,10 +255,20 @@
   var FF = null;
   function ffmpegPath() {
     if (FF && fs.existsSync(FF)) return FF;
-    var c = [path.join(EXT, 'bin', 'ffmpeg'), '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
+    var c, env = (typeof process !== 'undefined' && process.env) || {};
+    if (IS_WIN) {
+      var la = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      c = [path.join(EXT, 'bin', 'ffmpeg.exe'), path.join(la, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'),
+        'C:\\ffmpeg\\bin\\ffmpeg.exe', path.join(env.ProgramFiles || 'C:\\Program Files', 'ffmpeg', 'bin', 'ffmpeg.exe'),
+        'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe', path.join(os.homedir(), 'scoop', 'shims', 'ffmpeg.exe')];
+    } else c = [path.join(EXT, 'bin', 'ffmpeg'), '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
     try { var custom = localStorage.getItem('1337emoji_ffmpeg'); if (custom) c.unshift(custom); } catch (e) {}
     for (var i = 0; i < c.length; i++) if (fs.existsSync(c[i])) return (FF = c[i]);
-    try { var w = cp.execSync('/bin/zsh -lc "command -v ffmpeg"', { encoding: 'utf8', timeout: 4000 }).trim(); if (w && fs.existsSync(w)) return (FF = w); } catch (e) {}
+    try {
+      var w = cp.execSync(IS_WIN ? 'where ffmpeg' : '/bin/zsh -lc "command -v ffmpeg"', { encoding: 'utf8', timeout: 4000, windowsHide: true })
+        .split(/\r?\n/)[0].trim();
+      if (w && fs.existsSync(w)) return (FF = w);
+    } catch (e) {}
     return null;
   }
   var busy = false, goBtn = document.getElementById('go'), prog = document.getElementById('prog'), golbl = document.getElementById('golbl');
@@ -263,14 +277,16 @@
   function render() {
     if (busy) return;
     if (!S.sel.length) { status('Pick at least one emoji first.', 'err'); return; }
-    var ff = ffmpegPath(); if (!ff) { status('ffmpeg not found. Install it: brew install ffmpeg (see README), then try again.', 'err'); return; }
+    var ff = ffmpegPath();
+    if (!ff) { status(IS_WIN ? 'ffmpeg not found. Reinstall 1337emoji, or run: winget install Gyan.FFmpeg (see README), then try again.'
+      : 'ffmpeg not found. Install it: brew install ffmpeg (see README), then try again.', 'err'); return; }
     setBusy(true, 'Reading sequence…');
     seqInfo(function (r) {
       if (!S.seq) { setBusy(false); status(HOST === 'PPRO' ? 'Open a sequence first.' : 'Open a composition first.', 'err'); return; }
       var W = S.seq.w, H = S.seq.h, fps = S.seq.fps, N = Math.max(2, Math.round(S.dur * fps)), shut = S.shutter / 100;   // 100 % = 360° shutter
       // render at most 1920 wide, Premiere/AE scale the clip to frame (keeps it fast on 4K timelines)
       var sc = Math.min(1, 1920 / W), RW = Math.round(W * sc / 2) * 2, RH = Math.round(H * sc / 2) * 2;
-      var dir = path.join(os.homedir(), 'Movies', '1337emoji'); fs.mkdirSync(dir, { recursive: true });
+      var dir = path.join(os.homedir(), IS_WIN ? 'Videos' : 'Movies', '1337emoji'); fs.mkdirSync(dir, { recursive: true });
       var out = path.join(dir, '1337emoji_' + DIR_NAMES[S.dir].replace(/[^A-Za-z]+/g, '') + '_' + Date.now() + '.mov');
       var cv = document.createElement('canvas'); cv.width = RW; cv.height = RH; var ctx = cv.getContext('2d', { willReadFrequently: true });
       var tmp = document.createElement('canvas'); tmp.width = RW; tmp.height = RH; var tctx = tmp.getContext('2d');
@@ -278,7 +294,7 @@
       var P = particles(RW, RH);
       var proc = cp.spawn(ff, ['-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', RW + 'x' + RH, '-r', String(fps), '-i', '-',
         '-vf', RW !== W ? 'scale=' + W + ':' + H + ':flags=lanczos' : 'null',
-        '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', '-alpha_bits', '16', '-vendor', 'apl0', out]);
+        '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', '-alpha_bits', '16', '-vendor', 'apl0', out], { windowsHide: true });
       var err = ''; proc.stderr.on('data', function (d) { err += d; });
       proc.on('error', function (e) { setBusy(false); status('Could not start ffmpeg: ' + e.message, 'err'); });
       var f = 0;
@@ -308,7 +324,7 @@
         if (code !== 0) { setBusy(false); status('Render failed: ' + err.slice(0, 220), 'err'); return; }
         setBusy(true, 'Inserting…');
         var start = S.seq.ph - (S.peak ? S.dur / 2 : 0);
-        evalES('emoji1337_insert(' + JSON.stringify(out) + ',' + start.toFixed(4) + ',' + S.dur.toFixed(4) + ')', function (res) {
+        evalES('emoji1337_insert(' + JSON.stringify(slash(out)) + ',' + start.toFixed(4) + ',' + S.dur.toFixed(4) + ')', function (res) {
           setBusy(false);
           var ok = res && /^(Inserted|Added)/.test(res);
           status(res ? res : 'Host did not answer (is a sequence open?)', ok ? 'ok' : 'err');

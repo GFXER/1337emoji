@@ -14,6 +14,12 @@ function emoji1337_info() {
   } catch (e) { return "err " + e.message; }
 }
 
+// Windows reports media paths with backslashes and any letter case; macOS with forward slashes
+function emoji1337_same(a, b) {
+  var n = function (p) { p = String(p).replace(/\\/g, "/"); return ($.os.indexOf("Windows") >= 0) ? p.toLowerCase() : p; };
+  return n(a) === n(b);
+}
+
 function emoji1337_insert(path, start, dur) {
   try {
     if (start < 0) start = 0;
@@ -24,7 +30,7 @@ function emoji1337_insert(path, start, dur) {
       if (!bin) bin = P.rootItem.createBin("1337emoji");
       P.importFiles([path], true, bin, false);
       var item = null;
-      for (var i = bin.children.numItems - 1; i >= 0; i--) { var c = bin.children[i]; if (c.getMediaPath && c.getMediaPath() === path) { item = c; break; } }
+      for (var i = bin.children.numItems - 1; i >= 0; i--) { var c = bin.children[i]; if (c.getMediaPath && emoji1337_same(c.getMediaPath(), path)) { item = c; break; } }
       if (!item) return "Imported, but could not find the clip in the 1337emoji bin.";
       var end = start + dur, target = -1;
       for (var t = 1; t < s.videoTracks.numTracks && target < 0; t++) {
