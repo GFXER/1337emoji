@@ -8,7 +8,7 @@ CEP = os.path.join(HERE, 'cep')
 OUT = os.path.join(HERE, 'build', 'com.cheats1337.emoji')
 DIST = os.path.join(HERE, 'dist', '1337emoji') if os.path.isdir(os.path.join(HERE, 'dist', '1337emoji')) else os.path.join(HERE, 'dist')
 POOL = os.path.join(DIST, '1337emoji_pool')
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 
 # names/cats from the panel jsx literal (single source of truth = build_1337emoji.py output)
 jsx = open(os.path.join(DIST, '1337emoji.jsx')).read()
@@ -61,7 +61,10 @@ open(os.path.join(OUT, 'CSXS', 'manifest.xml'), 'w').write(MANIFEST)
 print('built', OUT)
 
 if '--install' in sys.argv:
-    dst = os.path.expanduser('~/Library/Application Support/Adobe/CEP/extensions/com.cheats1337.emoji')
+    if sys.platform == 'win32':
+        dst = os.path.join(os.environ['APPDATA'], 'Adobe', 'CEP', 'extensions', 'com.cheats1337.emoji')
+    else:
+        dst = os.path.expanduser('~/Library/Application Support/Adobe/CEP/extensions/com.cheats1337.emoji')
     if os.path.isdir(dst):
         shutil.rmtree(dst)
     shutil.copytree(OUT, dst)
